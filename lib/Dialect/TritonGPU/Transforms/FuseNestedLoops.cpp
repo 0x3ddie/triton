@@ -315,10 +315,17 @@ static Value castIntIfNecessary(ImplicitLocOpBuilder &b, Value value,
 // live code paths, create a zero-valued constant where possible, otherwise use
 // a poison value. PTXAS appears to generate better code with zeros compared to
 // poison values.
+//
+// Integer tensors always use poison: AxisInfo joins the init with the values
+// yielded in the loop, and a zero splat has contiguity 1, so an index tensor
+// carried through the fused loop would lose its contiguity and the loads that
+// use it would no longer be vectorized or pipelined. AxisInfo treats poison
+// optimistically.
 static Value createPoisonOrZero(ImplicitLocOpBuilder &b, Type type) {
   Type elTy = getElementTypeOrSelf(type);
-  if (!elTy.isIntOrIndexOrFloat() ||
-      (!isa<RankedTensorType>(type) && type != elTy))
+  bool isTensor = isa<RankedTensorType>(type);
+  if (!elTy.isIntOrIndexOrFloat() || (!isTensor && type != elTy) ||
+      (isTensor && elTy.isIntOrIndex()))
     return ub::PoisonOp::create(b, type);
 
   TypedAttr attr = isa<FloatType>(elTy) ? TypedAttr(b.getFloatAttr(elTy, 0))

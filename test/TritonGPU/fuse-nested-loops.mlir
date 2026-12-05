@@ -702,3 +702,31 @@ tt.func @assume_not_dominating_loop(%lb: i32, %ub: i32, %flag: i1) {
   }
   tt.return
 }
+
+// -----
+
+// Integer tensors carried through the fused loop start out as poison rather
+// than zero. A zero splat would reach AxisInfo with contiguity 1 and erase the
+// contiguity of the index tensor computed in the prologue. Other tensors keep
+// the zero init.
+// CHECK-LABEL: @prologue_output_tensor_inits
+tt.func @prologue_output_tensor_inits(%ub: i32) {
+  %c0_i32 = arith.constant 0 : i32
+  %c1_i32 = arith.constant 1 : i32
+  %c128_i32 = arith.constant 128 : i32
+
+  // CHECK-DAG: [[OFFS_INIT:%.*]] = ub.poison : tensor<128xi32>
+  // CHECK-DAG: [[F_INIT:%.*]] = arith.constant dense<0.000000e+00> : tensor<128xf32>
+  // CHECK: scf.for {{.*}} iter_args({{.*}} = [[OFFS_INIT]], {{.*}} = [[F_INIT]])
+  scf.for %i = %c0_i32 to %ub step %c1_i32 : i32 {
+    %base = arith.muli %i, %c128_i32 : i32
+    %range = tt.make_range {end = 128 : i32, start = 0 : i32} : tensor<128xi32>
+    %splat = tt.splat %base : i32 -> tensor<128xi32>
+    %offs = arith.addi %splat, %range : tensor<128xi32>
+    %f = "prologue"(%i) : (i32) -> tensor<128xf32>
+    scf.for %j = %c0_i32 to %ub step %c1_i32 : i32 {
+      "body"(%offs, %f, %j) : (tensor<128xi32>, tensor<128xf32>, i32) -> ()
+    }
+  } {tt.flatten}
+  tt.return
+}
